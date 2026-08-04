@@ -1,6 +1,7 @@
 package hu.mrflow.labelanalyzer.viewmodel;
 
 import hu.mrflow.labelanalyzer.model.AnalysisProject;
+import hu.mrflow.labelanalyzer.model.AnalysisResult;
 import hu.mrflow.labelanalyzer.service.AnalysisService;
 import hu.mrflow.labelanalyzer.service.ProjectRepository;
 import javafx.animation.KeyFrame;
@@ -15,10 +16,14 @@ import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.time.LocalDateTime;
+import java.util.regex.Pattern;
 
 public class ProjectDetailViewModel extends BaseViewModel {
 
     private static final Logger log = LoggerFactory.getLogger(ProjectDetailViewModel.class);
+
+    /** Az addNewProject() által adott alapértelmezett névminta ("Projekt 1", "Projekt 2", ...). */
+    private static final Pattern DEFAULT_PROJECT_NAME = Pattern.compile("^Projekt \\d+$");
 
     private final StringProperty projectName     = new SimpleStringProperty("");
     private final ObjectProperty<File> oldDecisionFile = new SimpleObjectProperty<>();
@@ -136,6 +141,7 @@ public class ProjectDetailViewModel extends BaseViewModel {
             progress.set(1.0);
             currentProject.setStatus("Done");
             currentProject.setLastRun(LocalDateTime.now());
+            autoNameProjectIfDefault();
             resultViewModel.loadResult(currentProject.getResult());
             saveCurrentProject();
             log.info("Elemzés sikeresen befejezve: {}", currentProject.getName());
@@ -200,6 +206,23 @@ public class ProjectDetailViewModel extends BaseViewModel {
         currentProject.setName(newName.trim());
         projectName.set(newName.trim());
         saveCurrentProject();
+    }
+
+    /**
+     * Ha a projekt neve még az automatikus "Projekt N" alapértelmezett formátumban
+     * van, az elemzés eredményéből kinyert termékNév alapján átnevezi.
+     * Kézzel átnevezett projektet nem érint.
+     */
+    private void autoNameProjectIfDefault() {
+        if (currentProject == null || currentProject.getResult() == null) return;
+        AnalysisResult.ProjectInfo info = currentProject.getResult().project;
+        if (info == null || info.productName == null || info.productName.isBlank()) return;
+
+        String currentName = currentProject.getName();
+        if (currentName != null && DEFAULT_PROJECT_NAME.matcher(currentName.trim()).matches()) {
+            renameCurrentProject(info.productName.trim());
+            log.info("Projekt automatikus elnevezése: {}", info.productName.trim());
+        }
     }
 
     // ── Property accessors ────────────────────────────────────────────────────
