@@ -1,17 +1,25 @@
 package hu.mrflow.labelanalyzer.view;
 
+import hu.mrflow.labelanalyzer.service.UpdateService;
 import hu.mrflow.labelanalyzer.viewmodel.MainViewModel;
+import javafx.application.Platform;
+import javafx.concurrent.Task;
 import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
 import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.Dialog;
 import javafx.scene.control.DialogPane;
+import javafx.scene.control.Label;
 import javafx.scene.control.MenuBar;
+import javafx.scene.control.ProgressIndicator;
 import javafx.scene.control.TextArea;
+import javafx.scene.layout.VBox;
 import javafx.stage.Window;
 
 import java.awt.Desktop;
@@ -19,6 +27,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Controller a MainView.fxml-hez.
@@ -38,6 +47,7 @@ public class MainController {
     @FXML private MenuBar menuBar;
 
     private MainViewModel mainViewModel;
+    private final UpdateService updateService = new UpdateService();
 
     @FXML
     private void initialize() {
@@ -48,6 +58,9 @@ public class MainController {
                 mainViewModel.getResultViewModel(),
                 mainViewModel.getPatchViewModel()
         );
+
+        // Csendes, automatikus frissítés-ellenőrzés induláskor
+        checkForUpdatesAsync(false);
     }
 
     // ── Menüesemények ─────────────────────────────────────────────────────────
@@ -137,6 +150,113 @@ public class MainController {
         } catch (IOException e) {
             return "Nem sikerült beolvasni a naplófájlt: " + e.getMessage();
         }
+    }
+
+    @FXML
+    private void onCheckForUpdates() {
+        checkForUpdatesAsync(true);
+    }
+
+    /**
+     * @param manual ha true, a felhasználó kezdeményezte (menüből) – ilyenkor akkor is
+     *               visszajelzünk, ha nincs frissítés, vagy hiba történt. Induláskori,
+     *               automatikus ellenőrzésnél (manual=false) csendben maradunk, csak
+     *               tényleges frissítés esetén szólunk.
+     */
+    private void checkForUpdatesAsync(boolean manual) {
+        Task<Optional<UpdateService.UpdateInfo>> task = new Task<>() {
+            @Override
+            protected Optional<UpdateService.UpdateInfo> call() {
+                return updateService.checkForUpdate();
+            }
+        };
+        task.setOnSucceeded(e -> {
+            Optional<UpdateService.UpdateInfo> info = task.getValue();
+            if (info.isPresent()) {
+                handleUpdateAvailable(info.get());
+            } else if (manual) {
+                Alert a = new Alert(Alert.AlertType.INFORMATION,
+                        "Nincs elérhető frissítés – a legfrissebb verziót használod.");
+                a.setHeaderText("Frissítések keresése");
+                a.initOwner(getWindow());
+                a.showAndWait();
+            }
+        });
+        task.setOnFailed(e -> {
+            if (manual) {
+                String msg = task.getException() != null ? task.getException().getMessage() : "Ismeretlen hiba";
+                showError("Nem sikerült ellenőrizni a frissítéseket:\n" + msg);
+            }
+        });
+        Thread t = new Thread(task, "update-check-thread");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void handleUpdateAvailable(UpdateService.UpdateInfo info) {
+        boolean canAutoInstall = updateService.isRunningAsPackagedWindowsApp();
+
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION);
+        confirm.setTitle("Frissítés elérhető");
+        confirm.setHeaderText("Elérhető egy újabb verzió: " + info.version());
+        confirm.initOwner(getWindow());
+
+        if (canAutoInstall) {
+            confirm.setContentText("Szeretnéd most letölteni és telepíteni?\n" +
+                    "A telepítés után az alkalmazás automatikusan újraindul.");
+            confirm.getButtonTypes().setAll(ButtonType.YES, ButtonType.NO);
+            confirm.showAndWait().ifPresent(bt -> {
+                if (bt == ButtonType.YES) runAutoUpdate(info);
+            });
+        } else {
+            confirm.setContentText("Az automatikus telepítés csak a csomagolt Windows verzióból érhető el.\n" +
+                    "Töltsd le kézzel innen:\n" + info.releaseUrl());
+            confirm.getButtonTypes().setAll(ButtonType.OK);
+            confirm.showAndWait();
+        }
+    }
+
+    private void runAutoUpdate(UpdateService.UpdateInfo info) {
+        Label statusLabel = new Label("Előkészítés...");
+        ProgressIndicator spinner = new ProgressIndicator();
+        spinner.setMaxSize(32, 32);
+        VBox box = new VBox(12, spinner, statusLabel);
+        box.setAlignment(Pos.CENTER);
+        box.setPadding(new Insets(20));
+
+        Dialog<Void> progressDialog = new Dialog<>();
+        progressDialog.setTitle("Frissítés telepítése");
+        progressDialog.initOwner(getWindow());
+        progressDialog.getDialogPane().setContent(box);
+        progressDialog.getDialogPane().getButtonTypes().add(ButtonType.CANCEL);
+        Button cancelBtn = (Button) progressDialog.getDialogPane().lookupButton(ButtonType.CANCEL);
+        cancelBtn.setDisable(true);
+
+        Task<Void> installTask = new Task<>() {
+            @Override
+            protected Void call() throws Exception {
+                updateService.downloadAndInstall(info, msg -> Platform.runLater(() -> statusLabel.setText(msg)));
+                return null;
+            }
+        };
+        installTask.setOnSucceeded(e -> {
+            progressDialog.close();
+            mainViewModel.dispose();
+            Platform.exit();
+            System.exit(0);
+        });
+        installTask.setOnFailed(e -> {
+            progressDialog.close();
+            String msg = installTask.getException() != null
+                    ? installTask.getException().getMessage() : "Ismeretlen hiba";
+            showError("Nem sikerült telepíteni a frissítést:\n" + msg);
+        });
+
+        Thread t = new Thread(installTask, "update-install-thread");
+        t.setDaemon(true);
+        t.start();
+
+        progressDialog.show();
     }
 
     @FXML
