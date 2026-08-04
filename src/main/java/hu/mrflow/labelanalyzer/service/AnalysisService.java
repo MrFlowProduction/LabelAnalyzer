@@ -4,19 +4,24 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import hu.mrflow.labelanalyzer.config.AppConfig;
 import hu.mrflow.labelanalyzer.model.AnalysisProject;
 import hu.mrflow.labelanalyzer.model.AnalysisResult;
+import hu.mrflow.labelanalyzer.model.DocxStructure;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.LocalDateTime;
 
 /**
- * Orchestrates a full analysis run:
- * 1. Extract text from the three files
- * 2. Call the selected AI provider
- * 3. Parse the JSON result
- * 4. Update the project with the result
+ * Orchestrálja a teljes elemzési folyamatot:
+ *  1. Régi és új határozat szöveg kinyerése (PDF/DOCX)
+ *  2. Jelenlegi címke DOCX strukturált kinyerése (indexelt elemek)
+ *  3. AI hívás a strukturált prompttal
+ *  4. JSON eredmény feldolgozása
+ *  5. Projekt frissítése
  */
 public class AnalysisService {
 
-    // The system prompt from the prompt document
+    private static final Logger log = LoggerFactory.getLogger(AnalysisService.class);
+
     private static final String SYSTEM_PROMPT = """
         # Szerepkör
 
@@ -26,11 +31,33 @@ public class AnalysisService {
 
         - Régi szükséghelyzeti engedély
         - Új szükséghelyzeti engedély
-        - Jelenlegi címkeszöveg
+        - Jelenlegi címkeszöveg (strukturált, indexelt formában)
 
         A cél nem egyszerű összefoglaló készítése.
 
         A cél egy strukturált módosítási lista előállítása, amely alapján a címke automatikusan módosítható.
+
+        --------------------------------------------------------
+
+        # A címkeszöveg formátuma
+
+        A jelenlegi címkeszöveg strukturált formában érkezik. Minden sor egy dokumentumelemet jelöl:
+
+        Bekezdés:     [INDEX|STÍLUS] szöveg
+        Táblázatcella: [INDEX|T:táblázat/R:sor/C:cella] szöveg
+
+        Példák:
+          [0|Heading 1] FELHASZNÁLÁSI UTASÍTÁS
+          [1|Normal] A készítmény neve: XY 500 SC
+          [5|T:0/R:0/C:0] Kultúra
+          [6|T:0/R:0/C:1] Kórokozó
+          [7|T:0/R:1/C:0] Búza
+
+        A label_changes elemekben a paragraph_anchor mezőbe az INDEX számot írd,
+        amelyre a módosítás vonatkozik. Ez alapján a rendszer pontosan meg tudja
+        találni és módosítani a dokumentumban az adott elemet.
+
+        --------------------------------------------------------
 
         # Feladat
 
@@ -38,16 +65,17 @@ public class AnalysisService {
         Hasonlítsd össze a két határozatot.
         Határozd meg az összes érdemi különbséget.
         Csak a tartalmi különbségeket vizsgáld.
-        Ne sorold fel azokat a részeket, amelyek kizárólag dátumban vagy iktatószámban különböznek, kivéve ha azok címkét érintenek.
+        Ne sorold fel azokat a részeket, amelyek kizárólag dátumban vagy iktatószámban különböznek,
+        kivéve ha azok címkét érintenek.
 
         2.
-        Vizsgáld meg a jelenlegi címkeszöveget.
+        Vizsgáld meg a jelenlegi strukturált címkeszöveget.
         Határozd meg, hogy a határozatváltozások miatt
         - mit kell törölni,
         - mit kell cserélni,
         - mit kell beszúrni,
         - mit kell módosítani.
-        Minden módosítás konkrét szöveggel történjen (old_text / new_text formátumban).
+        Minden módosítás konkrét old_text / new_text párral és paragraph_anchor INDEX-szel történjen.
 
         3.
         Az eredmény KIZÁRÓLAG JSON lehet.
@@ -118,14 +146,15 @@ public class AnalysisService {
         - Ne hagyj ki mezőket.
         - Ne találj ki információt.
         - Minden label_changes elemhez tartozzon legalább egy decision_difference.
-        - Minden módosításnál idézd a megfelelő szövegrészt.
+        - A paragraph_anchor mezőbe mindig a strukturált címkeszövegből vett INDEX számot írd.
         - Ha ugyanaz a módosítás több helyen szerepel a címkében, minden előfordulás külön label_changes objektum legyen.
         - Az operation mindig a legkisebb szükséges módosítást írja le.
         - Ne generálj olyan módosítást, amely nem következik közvetlenül a két határozat különbségéből.
         """;
 
-    private final FileExtractorService extractor = new FileExtractorService();
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final FileExtractorService    textExtractor     = new FileExtractorService();
+    private final DocxStructureExtractor  structExtractor   = new DocxStructureExtractor();
+    private final ObjectMapper            mapper            = new ObjectMapper();
 
     public void runAnalysis(AnalysisProject project,
                             ProgressCallback onProgress) throws Exception {
@@ -133,20 +162,26 @@ public class AnalysisService {
         project.setStatus("Running");
 
         onProgress.update(10, "Szöveg kinyerése a régi határozatból...");
-        String oldDecision = extractor.extract(project.getOldDecisionFile());
+        String oldDecision = textExtractor.extract(project.getOldDecisionFile());
+        log.info("Régi határozat kinyerve: {} karakter", oldDecision.length());
 
         onProgress.update(25, "Szöveg kinyerése az új határozatból...");
-        String newDecision = extractor.extract(project.getNewDecisionFile());
+        String newDecision = textExtractor.extract(project.getNewDecisionFile());
+        log.info("Új határozat kinyerve: {} karakter", newDecision.length());
 
-        onProgress.update(40, "Szöveg kinyerése a címkéből...");
-        String labelText = extractor.extract(project.getLabelFile());
+        onProgress.update(40, "Címke strukturált kinyerése...");
+        DocxStructure labelStructure = structExtractor.extract(project.getLabelFile());
+        String labelText = labelStructure.toPromptText();
+        project.setLabelStructure(labelStructure);
+        log.info("Címke struktúra kinyerve: {} elem", labelStructure.size());
 
-        onProgress.update(55, "AI elemzés indítása (" + AppConfig.getInstance().getProvider().displayName + ")...");
+        onProgress.update(55, "AI elemzés indítása ("
+                + AppConfig.getInstance().getProvider().displayName + ")...");
         AiProviderService aiService = createProvider();
         String rawJson = aiService.analyze(SYSTEM_PROMPT, oldDecision, newDecision, labelText);
+        log.info("AI válasz megérkezett: {} karakter", rawJson.length());
 
         onProgress.update(85, "JSON feldolgozása...");
-        // Strip potential markdown fences if AI ignores the instruction
         rawJson = stripMarkdownFences(rawJson);
         AnalysisResult result = mapper.readValue(rawJson, AnalysisResult.class);
 
@@ -155,6 +190,9 @@ public class AnalysisService {
         project.setStatus("Done");
 
         onProgress.update(100, "Kész.");
+        log.info("Elemzés befejezve: {} különbség, {} módosítás",
+                result.decisionDifferences != null ? result.decisionDifferences.size() : 0,
+                result.labelChanges != null ? result.labelChanges.size() : 0);
     }
 
     private AiProviderService createProvider() {

@@ -43,7 +43,10 @@ public class OpenAiProviderService implements AiProviderService {
         // Build request body
         Map<String, Object> requestBody = new LinkedHashMap<>();
         requestBody.put("model", model);
-        //requestBody.put("temperature", 0);
+        if (!model.startsWith("gpt-5")) {
+            // A gpt-5 reasoning modellek nem támogatják a temperature módosítását (csak az alapértelmezett 1-et fogadják el).
+            requestBody.put("temperature", 0);
+        }
         requestBody.put("response_format", Map.of("type", "json_object"));
         requestBody.put("messages", List.of(
                 Map.of("role", "system", "content", systemPrompt),

@@ -155,3 +155,29 @@
     -fx-background-color: #d6eaf8;
     -fx-text-fill: black;
 }
+
+
+.patch-stat-box {
+    -fx-padding: 8;
+    -fx-background-color: #f8f9fa;
+    -fx-background-radius: 6;
+    -fx-min-width: 80;
+}
+.patch-stat-number {
+    -fx-font-size: 28px;
+    -fx-font-weight: bold;
+}
+.patch-stat-ok    { -fx-text-fill: #27ae60; }
+.patch-stat-info  { -fx-text-fill: #2980b9; }
+.patch-stat-warn  { -fx-text-fill: #f39c12; }
+.patch-stat-error { -fx-text-fill: #e74c3c; }
+.patch-stat-label { -fx-text-fill: #7f8c8d; -fx-font-size: 11px; }
+
+
+.elapsed-label {
+    -fx-font-size: 15px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #3498db;
+    -fx-font-family: "Courier New", monospace;
+    -fx-min-width: 50px;
+}

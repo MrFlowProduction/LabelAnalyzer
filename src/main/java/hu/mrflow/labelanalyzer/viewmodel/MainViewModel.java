@@ -20,11 +20,16 @@ public class MainViewModel extends BaseViewModel {
     private final ProjectDetailViewModel  detailViewModel  = new ProjectDetailViewModel(resultViewModel);
     private final ProjectListViewModel    listViewModel    = new ProjectListViewModel();
     private final AppSettingsViewModel    settingsViewModel = new AppSettingsViewModel();
+    private final PatchViewModel          patchViewModel = new PatchViewModel();
 
     public MainViewModel() {
+
         // Kiválasztás változásakor töltsd be a projektet a detail VM-be
         listViewModel.selectedProjectProperty().addListener(
-                (obs, old, selected) -> detailViewModel.loadProject(selected));
+                (obs, old, selected) -> {
+                    detailViewModel.loadProject(selected);
+                    patchViewModel.setProject(selected);   // ← ezt add hozzá
+                });
 
         // Frissítsd a lista cella megjelenítését ha a státusz változik
         // (ObservableList nem figyeli a belső mezőket automatikusan,
@@ -38,6 +43,12 @@ public class MainViewModel extends BaseViewModel {
                 p.setStatus("Error");
             } else if (p.getResult() != null) {
                 p.setStatus("Done");
+            }
+            if (!isRunning) {
+                // Az elemzés lefutása után a canPatch-et is újra kell számolni –
+                // a hasResultProperty listener nem tüzel, ha ismételt futtatásnál
+                // az érték már korábban is true volt.
+                patchViewModel.setProject(p);
             }
             // ListView frissítése: replace trick
             int idx = listViewModel.getProjects().indexOf(p);
@@ -56,6 +67,19 @@ public class MainViewModel extends BaseViewModel {
             }
         });
 
+        // MainViewModel konstruktorban:
+        detailViewModel.projectNameProperty().addListener((obs, old, newName) -> {
+            AnalysisProject p = listViewModel.getSelectedProject();
+            if (p != null && newName != null && !newName.equals(old)) {
+                listViewModel.renameProject(p, newName);
+            }
+        });
+
+        // A resultViewModel hasResult property-jét figyeljük
+        resultViewModel.hasResultProperty().addListener((obs, old, hasResult) -> {
+            patchViewModel.setProject(listViewModel.getSelectedProject());
+        });
+
         detailViewModel.loadProject(listViewModel.getSelectedProject());
     }
 
@@ -65,6 +89,10 @@ public class MainViewModel extends BaseViewModel {
     public ProjectDetailViewModel  getDetailViewModel()   { return detailViewModel; }
     public AnalysisResultViewModel getResultViewModel()   { return resultViewModel; }
     public AppSettingsViewModel    getSettingsViewModel() { return settingsViewModel; }
+
+
+    // A getResultViewModel() getter mellé:
+    public PatchViewModel getPatchViewModel() { return patchViewModel; }
 
     @Override
     public void dispose() {

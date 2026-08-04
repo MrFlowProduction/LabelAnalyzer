@@ -67,9 +67,16 @@
                              maxWidth="Infinity"
                              progress="0"
                              visible="false"/>
-                <Label fx:id="statusLabel"
-                       styleClass="status-label"
-                       text="Kész az elemzés elindítására."/>
+                <HBox spacing="12" alignment="CENTER_LEFT">
+                    <Label fx:id="statusLabel"
+                           styleClass="status-label"
+                           HBox.hgrow="ALWAYS"
+                           text="Kész az elemzés elindítására."/>
+                    <Label fx:id="elapsedLabel"
+                           styleClass="elapsed-label"
+                           text=""
+                           visible="false"/>
+                </HBox>
             </VBox>
 
             <!-- Eredmény fülek (include) -->

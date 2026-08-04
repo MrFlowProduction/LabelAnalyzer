@@ -2,6 +2,8 @@ package hu.mrflow.labelanalyzer.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import hu.mrflow.labelanalyzer.config.AppConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.net.URI;
 import java.net.http.*;
@@ -15,6 +17,7 @@ public class AnthropicProviderService implements AiProviderService {
 
     private final AppConfig config = AppConfig.getInstance();
     private final ObjectMapper mapper = new ObjectMapper();
+    private static final Logger log = LoggerFactory.getLogger(AnthropicProviderService.class);
 
     @Override
     public String analyze(String systemPrompt,
@@ -22,12 +25,15 @@ public class AnthropicProviderService implements AiProviderService {
                           String newDecision,
                           String labelText) throws Exception {
 
+        log.info("Start Analyze by Anthropic");
+
         AppConfig.AiProvider provider = AppConfig.AiProvider.ANTHROPIC;
         String apiKey   = config.getApiKey(provider);
         String endpoint = config.getEndpoint(provider);
         String model    = config.getModel(provider);
 
         if (apiKey == null || apiKey.isBlank()) {
+            log.error("Anthropic API key is not configured.");
             throw new IllegalStateException("Anthropic API key is not configured.");
         }
 
@@ -36,12 +42,14 @@ public class AnthropicProviderService implements AiProviderService {
         Map<String, Object> requestBody = new LinkedHashMap<>();
         requestBody.put("model", model);
         requestBody.put("max_tokens", 8192);
+        requestBody.put("temperature", 0);
         requestBody.put("system", systemPrompt);
         requestBody.put("messages", List.of(
                 Map.of("role", "user", "content", userContent)
         ));
 
         String json = mapper.writeValueAsString(requestBody);
+        log.debug("Request JSON for Anthropic: " + json);
 
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(endpoint))
@@ -59,10 +67,12 @@ public class AnthropicProviderService implements AiProviderService {
         HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
 
         if (response.statusCode() != 200) {
+            log.error("Anthropic API error " + response.statusCode() + ": " + response.body());
             throw new RuntimeException("Anthropic API error " + response.statusCode() + ": " + response.body());
         }
 
         var responseJson = mapper.readTree(response.body());
+        log.debug("Response JSON from Anthropic: " + responseJson);
         return responseJson
                 .path("content").get(0)
                 .path("text")

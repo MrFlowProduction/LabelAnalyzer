@@ -18,6 +18,8 @@
                 <MenuItem fx:id="exitMenuItem"         text="Kilépés"       onAction="#onExit"/>
             </Menu>
             <Menu text="Súgó">
+                <MenuItem fx:id="viewLogsMenuItem"     text="Naplófájl megtekintése…" onAction="#onViewLogs"/>
+                <SeparatorMenuItem/>
                 <MenuItem fx:id="aboutMenuItem"        text="Névjegy"       onAction="#onAbout"/>
             </Menu>
         </MenuBar>

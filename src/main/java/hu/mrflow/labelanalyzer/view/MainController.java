@@ -1,14 +1,24 @@
 package hu.mrflow.labelanalyzer.view;
 
 import hu.mrflow.labelanalyzer.viewmodel.MainViewModel;
+import javafx.event.ActionEvent;
 import javafx.fxml.FXML;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.control.Alert;
+import javafx.scene.control.Button;
+import javafx.scene.control.ButtonBar;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.Dialog;
 import javafx.scene.control.DialogPane;
 import javafx.scene.control.MenuBar;
+import javafx.scene.control.TextArea;
 import javafx.stage.Window;
 
+import java.awt.Desktop;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
 
 /**
  * Controller a MainView.fxml-hez.
@@ -35,7 +45,8 @@ public class MainController {
         projectListController.setViewModel(mainViewModel.getListViewModel());
         projectDetailController.setViewModels(
                 mainViewModel.getDetailViewModel(),
-                mainViewModel.getResultViewModel()
+                mainViewModel.getResultViewModel(),
+                mainViewModel.getPatchViewModel()
         );
     }
 
@@ -73,6 +84,59 @@ public class MainController {
     private void onExit() {
         mainViewModel.dispose();
         getWindow().hide();
+    }
+
+    @FXML
+    private void onViewLogs() {
+        Path logFile = Path.of(System.getProperty("user.home"), ".labelanalyzer", "logs", "app.log");
+
+        TextArea textArea = new TextArea();
+        textArea.setEditable(false);
+        textArea.setWrapText(false);
+        textArea.setStyle("-fx-font-family: 'Monospaced';");
+        textArea.setPrefSize(900, 600);
+
+        Runnable reload = () -> {
+            textArea.setText(readLastLines(logFile, 1000));
+            textArea.positionCaret(textArea.getLength());
+        };
+        reload.run();
+
+        ButtonType refreshButtonType     = new ButtonType("Frissítés",          ButtonBar.ButtonData.LEFT);
+        ButtonType openFolderButtonType  = new ButtonType("Mappa megnyitása",   ButtonBar.ButtonData.LEFT);
+
+        Dialog<Void> dialog = new Dialog<>();
+        dialog.setTitle("Naplófájl");
+        dialog.setHeaderText(logFile.toString());
+        dialog.getDialogPane().setContent(textArea);
+        dialog.getDialogPane().getButtonTypes().addAll(refreshButtonType, openFolderButtonType, ButtonType.CLOSE);
+        dialog.initOwner(getWindow());
+
+        Button refreshButton = (Button) dialog.getDialogPane().lookupButton(refreshButtonType);
+        refreshButton.addEventFilter(ActionEvent.ACTION, ev -> { reload.run(); ev.consume(); });
+
+        Button openFolderButton = (Button) dialog.getDialogPane().lookupButton(openFolderButtonType);
+        openFolderButton.addEventFilter(ActionEvent.ACTION, ev -> {
+            ev.consume();
+            try {
+                Desktop.getDesktop().open(logFile.getParent().toFile());
+            } catch (Exception e) {
+                showError("Nem sikerült megnyitni a naplók mappáját:\n" + e.getMessage());
+            }
+        });
+
+        dialog.showAndWait();
+    }
+
+    private String readLastLines(Path file, int maxLines) {
+        if (!Files.exists(file)) return "(A naplófájl még nem létezik: " + file + ")";
+        try {
+            List<String> lines = Files.readAllLines(file);
+            int from = Math.max(0, lines.size() - maxLines);
+            return String.join("\n", lines.subList(from, lines.size()));
+        } catch (IOException e) {
+            return "Nem sikerült beolvasni a naplófájlt: " + e.getMessage();
+        }
     }
 
     @FXML

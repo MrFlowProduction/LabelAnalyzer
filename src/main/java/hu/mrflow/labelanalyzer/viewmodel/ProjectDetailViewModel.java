@@ -3,24 +3,34 @@ package hu.mrflow.labelanalyzer.viewmodel;
 import hu.mrflow.labelanalyzer.model.AnalysisProject;
 import hu.mrflow.labelanalyzer.service.AnalysisService;
 import hu.mrflow.labelanalyzer.service.ProjectRepository;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
 import javafx.application.Platform;
 import javafx.beans.binding.BooleanBinding;
 import javafx.beans.property.*;
 import javafx.concurrent.Task;
+import javafx.util.Duration;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.File;
+import java.time.LocalDateTime;
 
 public class ProjectDetailViewModel extends BaseViewModel {
 
-    private final StringProperty projectName  = new SimpleStringProperty("");
+    private static final Logger log = LoggerFactory.getLogger(ProjectDetailViewModel.class);
+
+    private final StringProperty projectName     = new SimpleStringProperty("");
     private final ObjectProperty<File> oldDecisionFile = new SimpleObjectProperty<>();
     private final ObjectProperty<File> newDecisionFile = new SimpleObjectProperty<>();
     private final ObjectProperty<File> labelFile       = new SimpleObjectProperty<>();
 
-    private final BooleanProperty running       = new SimpleBooleanProperty(false);
-    private final DoubleProperty  progress      = new SimpleDoubleProperty(0.0);
-    private final StringProperty  statusMessage = new SimpleStringProperty("Kész az elemzés elindítására.");
-    private final StringProperty  errorMessage  = new SimpleStringProperty("");
+    private final BooleanProperty running        = new SimpleBooleanProperty(false);
+    private final DoubleProperty  progress       = new SimpleDoubleProperty(0.0);
+    private final StringProperty  statusMessage  = new SimpleStringProperty("Kész az elemzés elindítására.");
+    private final StringProperty  errorMessage   = new SimpleStringProperty("");
+    private final StringProperty  elapsedTime    = new SimpleStringProperty("");
+    private final BooleanProperty timerVisible   = new SimpleBooleanProperty(false);
 
     private final BooleanBinding canRun;
 
@@ -30,7 +40,10 @@ public class ProjectDetailViewModel extends BaseViewModel {
     private final AnalysisService   analysisService = new AnalysisService();
     private final ProjectRepository repository      = ProjectRepository.getInstance();
 
-    // Callback a listanézet frissítéséhez mentés után
+    // Időzítő
+    private Timeline elapsedTimer;
+    private long     startTimeMs;
+
     private Runnable onProjectSaved;
 
     public ProjectDetailViewModel(AnalysisResultViewModel resultViewModel) {
@@ -71,26 +84,17 @@ public class ProjectDetailViewModel extends BaseViewModel {
 
     public void selectOldDecisionFile(File f) {
         oldDecisionFile.set(f);
-        if (currentProject != null) {
-            currentProject.setOldDecisionFile(f);
-            saveCurrentProject();
-        }
+        if (currentProject != null) { currentProject.setOldDecisionFile(f); saveCurrentProject(); }
     }
 
     public void selectNewDecisionFile(File f) {
         newDecisionFile.set(f);
-        if (currentProject != null) {
-            currentProject.setNewDecisionFile(f);
-            saveCurrentProject();
-        }
+        if (currentProject != null) { currentProject.setNewDecisionFile(f); saveCurrentProject(); }
     }
 
     public void selectLabelFile(File f) {
         labelFile.set(f);
-        if (currentProject != null) {
-            currentProject.setLabelFile(f);
-            saveCurrentProject();
-        }
+        if (currentProject != null) { currentProject.setLabelFile(f); saveCurrentProject(); }
     }
 
     private void saveCurrentProject() {
@@ -98,25 +102,20 @@ public class ProjectDetailViewModel extends BaseViewModel {
         if (onProjectSaved != null) onProjectSaved.run();
     }
 
-    /** Az aktuális projekt átnevezése (pl. a fejléc dupla kattintásos szerkesztéséből hívva). */
-    public void renameCurrentProject(String newName) {
-        if (currentProject == null || newName == null || newName.isBlank()) return;
-        String trimmed = newName.trim();
-        currentProject.setName(trimmed);
-        projectName.set(trimmed);
-        saveCurrentProject();
-    }
-
     // ── Elemzés futtatása ─────────────────────────────────────────────────────
 
     public void runAnalysis() {
         if (currentProject == null || !canRun.get()) return;
+
+        log.info("Elemzés indítása: {}", currentProject.getName());
 
         running.set(true);
         progress.set(0.0);
         errorMessage.set("");
         statusMessage.set("Elemzés folyamatban…");
         currentProject.setStatus("Running");
+
+        startTimer();
 
         Task<Void> task = new Task<>() {
             @Override
@@ -132,26 +131,75 @@ public class ProjectDetailViewModel extends BaseViewModel {
         };
 
         task.setOnSucceeded(e -> {
+            stopTimer();
             running.set(false);
             progress.set(1.0);
             currentProject.setStatus("Done");
-            currentProject.setLastRun(java.time.LocalDateTime.now());
+            currentProject.setLastRun(LocalDateTime.now());
             resultViewModel.loadResult(currentProject.getResult());
-            saveCurrentProject();  // projekt meta + eredmény is mentve
+            saveCurrentProject();
+            log.info("Elemzés sikeresen befejezve: {}", currentProject.getName());
         });
 
         task.setOnFailed(e -> {
+            stopTimer();
             running.set(false);
             currentProject.setStatus("Error");
             String msg = task.getException() != null
                     ? task.getException().getMessage() : "Ismeretlen hiba";
             errorMessage.set(msg);
             statusMessage.set("Hiba: " + msg);
+            log.error("Elemzés hiba [{}]: {}", currentProject.getName(), msg, task.getException());
         });
 
         Thread t = new Thread(task, "analysis-thread");
         t.setDaemon(true);
         t.start();
+    }
+
+    // ── Időzítő ───────────────────────────────────────────────────────────────
+
+    private void startTimer() {
+        startTimeMs = System.currentTimeMillis();
+        timerVisible.set(true);
+        elapsedTime.set("0:00");
+
+        elapsedTimer = new Timeline(
+                new KeyFrame(Duration.seconds(1), e -> {
+                    long elapsed = (System.currentTimeMillis() - startTimeMs) / 1000;
+                    long minutes = elapsed / 60;
+                    long seconds = elapsed % 60;
+                    elapsedTime.set(String.format("%d:%02d", minutes, seconds));
+                })
+        );
+        elapsedTimer.setCycleCount(Timeline.INDEFINITE);
+        elapsedTimer.play();
+    }
+
+    private void stopTimer() {
+        if (elapsedTimer != null) {
+            elapsedTimer.stop();
+            elapsedTimer = null;
+        }
+        // Mutassuk a végső időt még 3 másodpercig, aztán eltüntetjük
+        Timeline hideTimer = new Timeline(
+                new KeyFrame(Duration.seconds(3), e -> timerVisible.set(false))
+        );
+        hideTimer.setCycleCount(1);
+        hideTimer.play();
+    }
+
+    @Override
+    public void dispose() {
+        if (elapsedTimer != null) elapsedTimer.stop();
+    }
+
+
+    public void renameCurrentProject(String newName) {
+        if (currentProject == null || newName == null || newName.isBlank()) return;
+        currentProject.setName(newName.trim());
+        projectName.set(newName.trim());
+        saveCurrentProject();
     }
 
     // ── Property accessors ────────────────────────────────────────────────────
@@ -160,9 +208,11 @@ public class ProjectDetailViewModel extends BaseViewModel {
     public ObjectProperty<File> oldDecisionFileProperty() { return oldDecisionFile; }
     public ObjectProperty<File> newDecisionFileProperty() { return newDecisionFile; }
     public ObjectProperty<File> labelFileProperty()       { return labelFile; }
-    public BooleanProperty  runningProperty()             { return running; }
-    public DoubleProperty   progressProperty()            { return progress; }
-    public StringProperty   statusMessageProperty()       { return statusMessage; }
-    public StringProperty   errorMessageProperty()        { return errorMessage; }
-    public BooleanBinding   canRunProperty()              { return canRun; }
+    public BooleanProperty runningProperty()              { return running; }
+    public DoubleProperty  progressProperty()             { return progress; }
+    public StringProperty  statusMessageProperty()        { return statusMessage; }
+    public StringProperty  errorMessageProperty()         { return errorMessage; }
+    public StringProperty  elapsedTimeProperty()          { return elapsedTime; }
+    public BooleanProperty timerVisibleProperty()         { return timerVisible; }
+    public BooleanBinding  canRunProperty()               { return canRun; }
 }

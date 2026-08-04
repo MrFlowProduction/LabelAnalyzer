@@ -14,6 +14,7 @@ public class AnalysisProject {
     private AnalysisResult result;
     private LocalDateTime lastRun;
     private String status = "Pending";
+    private DocxStructure labelStructure;
 
     public AnalysisProject(String name) {
         this.id   = UUID.randomUUID().toString();
@@ -47,6 +48,9 @@ public class AnalysisProject {
 
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
+
+    public DocxStructure getLabelStructure() { return labelStructure; }
+    public void setLabelStructure(DocxStructure s) { this.labelStructure = s; }
 
     public boolean isReady() {
         return oldDecisionFile != null && newDecisionFile != null && labelFile != null;

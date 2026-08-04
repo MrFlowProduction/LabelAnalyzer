@@ -2,6 +2,8 @@ package hu.mrflow.labelanalyzer.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import hu.mrflow.labelanalyzer.config.AppConfig;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.net.URI;
 import java.net.http.*;
@@ -15,6 +17,7 @@ public class GeminiProviderService implements AiProviderService {
 
     private final AppConfig config = AppConfig.getInstance();
     private final ObjectMapper mapper = new ObjectMapper();
+    private static final Logger log = LoggerFactory.getLogger(GeminiProviderService.class);
 
     @Override
     public String analyze(String systemPrompt,
@@ -22,11 +25,14 @@ public class GeminiProviderService implements AiProviderService {
                           String newDecision,
                           String labelText) throws Exception {
 
+        log.info("Start Analyze by Gemini");
+
         AppConfig.AiProvider provider = AppConfig.AiProvider.GEMINI;
         String apiKey   = config.getApiKey(provider);
         String endpoint = config.getEndpoint(provider);
 
         if (apiKey == null || apiKey.isBlank()) {
+            log.error("Gemini API key is not configured.");
             throw new IllegalStateException("Gemini API key is not configured.");
         }
 
@@ -42,6 +48,7 @@ public class GeminiProviderService implements AiProviderService {
         ));
 
         String json = mapper.writeValueAsString(requestBody);
+        log.debug("Request JSON for Gemini: " + json);
 
         // Gemini uses API key as query param
         String url = endpoint + "?key=" + apiKey;
@@ -60,10 +67,12 @@ public class GeminiProviderService implements AiProviderService {
         HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
 
         if (response.statusCode() != 200) {
+            log.error("Gemini API error " + response.statusCode() + ": " + response.body());
             throw new RuntimeException("Gemini API error " + response.statusCode() + ": " + response.body());
         }
 
         var responseJson = mapper.readTree(response.body());
+        log.debug("Response JSON from Gemini: " + responseJson);
         return responseJson
                 .path("candidates").get(0)
                 .path("content")

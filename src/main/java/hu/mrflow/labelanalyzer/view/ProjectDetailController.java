@@ -1,6 +1,7 @@
 package hu.mrflow.labelanalyzer.view;
 
 import hu.mrflow.labelanalyzer.viewmodel.AnalysisResultViewModel;
+import hu.mrflow.labelanalyzer.viewmodel.PatchViewModel;
 import hu.mrflow.labelanalyzer.viewmodel.ProjectDetailViewModel;
 import javafx.fxml.FXML;
 import javafx.scene.control.*;
@@ -26,14 +27,15 @@ public class ProjectDetailController {
     @FXML private Button      runButton;
     @FXML private ProgressBar progressBar;
     @FXML private Label       statusLabel;
+    @FXML private Label       elapsedLabel;
 
     // A beágyazott ResultTabsController-t az FXML <fx:include> adja be
     @FXML private ResultTabsController resultTabsController;
 
-    private ProjectDetailViewModel detailViewModel;
+    private ProjectDetailViewModel  detailViewModel;
     private AnalysisResultViewModel resultViewModel;
 
-    public void setViewModels(ProjectDetailViewModel detailVm, AnalysisResultViewModel resultVm) {
+    public void setViewModels(ProjectDetailViewModel detailVm, AnalysisResultViewModel resultVm, PatchViewModel patchVm) {
         this.detailViewModel = detailVm;
         this.resultViewModel = resultVm;
 
@@ -66,7 +68,12 @@ public class ProjectDetailController {
         statusLabel.textProperty().bind(detailVm.statusMessageProperty());
 
         // Eredmény tabek frissítése
-        resultTabsController.setViewModel(resultVm);
+        resultTabsController.setViewModel(resultVm, patchVm);
+
+        // setViewModels()-ben:
+        elapsedLabel.textProperty().bind(detailVm.elapsedTimeProperty());
+        elapsedLabel.visibleProperty().bind(detailVm.timerVisibleProperty());
+
     }
 
     // ── Fájlböngészők ─────────────────────────────────────────────────────────
