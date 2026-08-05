@@ -153,7 +153,7 @@ public class DocxPatchService {
 
     private boolean doReplace(XWPFDocument doc, DocxStructure structure,
                               AnalysisResult.LabelChange change) {
-        if (change.oldText == null || change.newText == null) return false;
+        if (change.oldText == null || change.oldText.isBlank() || change.newText == null) return false;
 
         // 1. Index alapján keresés
         DocxElement target = findElement(structure, change);
@@ -169,8 +169,8 @@ public class DocxPatchService {
 
     private boolean doDelete(XWPFDocument doc, DocxStructure structure,
                              AnalysisResult.LabelChange change) {
-        String searchText = change.oldText != null ? change.oldText : change.newText;
-        if (searchText == null) return false;
+        String searchText = change.oldText != null && !change.oldText.isBlank() ? change.oldText : change.newText;
+        if (searchText == null || searchText.isBlank()) return false;
         return replaceInDocument(doc, searchText, "");
     }
 
@@ -210,7 +210,7 @@ public class DocxPatchService {
 
     private boolean doUpdateTableCell(XWPFDocument doc, DocxStructure structure,
                                       AnalysisResult.LabelChange change) {
-        if (change.oldText == null || change.newText == null) return false;
+        if (change.oldText == null || change.oldText.isBlank() || change.newText == null) return false;
         DocxElement el = findElement(structure, change);
         if (el != null && el.type == DocxElement.Type.TABLE_CELL) {
             return updateTableCell(doc, el.tableIndex, el.rowIndex, el.cellIndex,
@@ -287,8 +287,7 @@ public class DocxPatchService {
 
         // Bekezdések
         for (XWPFParagraph para : doc.getParagraphs()) {
-            if (matchesFuzzy(para.getText(), oldText)) {
-                replaceParagraphText(para, oldText, newText);
+            if (matchesFuzzy(para.getText(), oldText) && replaceParagraphText(para, oldText, newText)) {
                 found = true;
             }
         }
@@ -308,8 +307,7 @@ public class DocxPatchService {
                 for (XWPFTableCell cell : row.getTableCells()) {
                     boolean replacedHere = false;
                     for (XWPFParagraph para : cell.getParagraphs()) {
-                        if (matchesFuzzy(para.getText(), oldText)) {
-                            replaceParagraphText(para, oldText, newText);
+                        if (matchesFuzzy(para.getText(), oldText) && replaceParagraphText(para, oldText, newText)) {
                             replacedHere = true;
                         }
                     }
@@ -335,6 +333,10 @@ public class DocxPatchService {
      * és a többit töröljük – ez az egyetlen megbízható módszer POI-ban.
      */
     private boolean replaceParagraphText(XWPFParagraph para, String oldText, String newText) {
+        // Üres/blank oldText-re a String.replace("", ...) minden karakter közé beszúrná
+        // az új szöveget – ezt mindenképp el kell kerülni.
+        if (oldText == null || oldText.isBlank()) return false;
+
         String current = para.getText();
 
         // 1. Pontos egyezés
@@ -466,7 +468,7 @@ public class DocxPatchService {
      * Pontos vagy normalizált egyezés ellenőrzése.
      */
     private boolean matchesFuzzy(String haystack, String needle) {
-        if (haystack == null || needle == null) return false;
+        if (haystack == null || needle == null || needle.isBlank()) return false;
         if (haystack.contains(needle)) return true;
         return normalizeWs(haystack).contains(normalizeWs(needle));
     }
@@ -510,8 +512,7 @@ public class DocxPatchService {
 
         // 1. Csere egyetlen bekezdésen belül
         for (XWPFParagraph para : cell.getParagraphs()) {
-            if (matchesFuzzy(para.getText(), oldText)) {
-                replaceParagraphText(para, oldText, newText);
+            if (matchesFuzzy(para.getText(), oldText) && replaceParagraphText(para, oldText, newText)) {
                 return true;
             }
         }
