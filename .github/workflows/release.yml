@@ -41,9 +41,6 @@ jobs:
           distribution: temurin
           java-version: '23'
 
-      - name: Maven build
-        run: mvn -B package -P win -DskipTests
-
       - name: Verzioszam meghatározasa
         id: version
         shell: bash
@@ -53,6 +50,23 @@ jobs:
           else
             echo "value=${{ inputs.version }}" >> $GITHUB_OUTPUT
           fi
+
+      # A tag verzioja kerul a pom-ba -> version.properties -> AppVersion, kulonben a
+      # frissito minden release-t ujabbnak latna a beegetett pom verzional.
+      - name: Maven verzio beallitasa a tagbol
+        shell: bash
+        run: |
+          VER="${{ steps.version.outputs.value }}"
+          VER="${VER#v}"; VER="${VER#V}"
+          if [[ "$VER" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+            mvn -B -q versions:set -DnewVersion="$VER" -DgenerateBackupPoms=false
+            echo "Maven verzio: $VER"
+          else
+            echo "Nem szamszeru verzio ($VER) - a pom verzioja marad"
+          fi
+
+      - name: Maven build
+        run: mvn -B package -P win -DskipTests
 
       - name: Fat jar atmasolasa
         shell: bash
@@ -145,11 +159,31 @@ jobs:
           $size = (Get-Item "LabelAnalyzer-windows-${{ steps.version.outputs.value }}.zip").Length / 1MB
           Write-Host "ZIP: $([math]::Round($size, 1)) MB"
 
+      - name: Inno Setup telepitese (ha nincs a runneren)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) { Write-Error "ISCC.exe nem talalhato"; exit 1 }
+
+      - name: Windows telepito (setup.exe) keszitese
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.version.outputs.value }}" -replace '^[vV]', ''
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVer=$ver" "/DSrcDir=$PWD\app-dist" "/DOutDir=$PWD" "installer\LabelAnalyzer.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $setup = Get-ChildItem "LabelAnalyzer-windows-setup-*.exe" | Select-Object -First 1
+          Write-Host "Telepito: $($setup.Name) – $([math]::Round($setup.Length / 1MB, 1)) MB"
+
       - name: Artifact feltoltese
         uses: actions/upload-artifact@v5
         with:
           name: windows-zip
-          path: LabelAnalyzer-windows-*.zip
+          path: |
+            LabelAnalyzer-windows-*.zip
+            LabelAnalyzer-windows-setup-*.exe
           retention-days: 30
 
   build-macos:
@@ -312,11 +346,12 @@ jobs:
           body: |
             ## LabelAnalyzer ${{ github.ref_name }}
 
-            ### Letoltesek - telepites nem szukseges, csak csomagold ki!
+            ### Letoltesek
 
             | Platform | Fajl | Inditas |
             |----------|------|---------|
-            | Windows 10/11 | LabelAnalyzer-windows-*.zip | LabelAnalyzer.exe |
+            | **Windows 10/11 (ajanlott)** | LabelAnalyzer-windows-setup-*.exe | telepito, Start menu / asztali ikon |
+            | Windows 10/11 (hordozhato) | LabelAnalyzer-windows-*.zip | kicsomagolas utan LabelAnalyzer.exe |
             | Windows debug | ugyanaz | debug.bat |
             | macOS Intel | LabelAnalyzer-macos-*.zip | LabelAnalyzer.sh |
             | macOS Apple Silicon | LabelAnalyzer-macos-arm-*.zip | LabelAnalyzer.sh |

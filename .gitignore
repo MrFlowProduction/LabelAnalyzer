@@ -43,6 +43,8 @@ build/
 # A ~/.labelanalyzer/ mappa sosem kerül a repóba,
 # de ha valaki véletlenül a projekt mappájába mentene valamit:
 *.properties
+# kivétel: a build által kitöltött verziószám-sablon (nincs benne titok)
+!src/main/resources/hu/mrflow/labelanalyzer/version.properties
 config.json
 
 # jpackage kimenet
